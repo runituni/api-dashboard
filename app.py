@@ -71,7 +71,9 @@ def get_path(obj, path):
 def as_text(v, limit):
     return "" if v is None or isinstance(v, (dict, list)) else str(v)[:limit]
 
-# Tables are created in Supabase SQL Editor; this app now uses PostgreSQL.\ndef all_sources():
+# Tables are created in Supabase SQL Editor; this app now uses PostgreSQL.
+
+def all_sources():
     with db() as c:
         return c.execute("SELECT * FROM sources ORDER BY id DESC").fetchall()
 
