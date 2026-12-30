@@ -1,4 +1,7 @@
-import os, sqlite3, ipaddress, socket, hmac
+import os, ipaddress, socket, hmac
+from contextlib import contextmanager
+import psycopg2
+from psycopg2.extras import RealDictCursor
 from urllib.parse import urlparse
 from functools import wraps
 from flask import Flask, request, redirect, url_for, session, jsonify, render_template_string, abort
@@ -6,9 +9,9 @@ import requests
 
 APP_SECRET = os.environ.get("APP_SECRET")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
-DB_PATH = os.environ.get("DATABASE_PATH", "dashboard.sqlite3")
-if not APP_SECRET or not ADMIN_PASSWORD:
-    raise RuntimeError("Set APP_SECRET and ADMIN_PASSWORD environment variables first.")
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not APP_SECRET or not ADMIN_PASSWORD or not DATABASE_URL:
+    raise RuntimeError("Set APP_SECRET, ADMIN_PASSWORD, and DATABASE_URL environment variables first.")
 
 app = Flask(__name__)
 @app.after_request
@@ -22,24 +25,15 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
                   MAX_CONTENT_LENGTH=64 * 1024)
 
+@contextmanager
 def db():
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    return c
+    conn = psycopg2.connect(DATABASE_URL, sslmode="require", cursor_factory=RealDictCursor)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
-with db() as c:
-    c.execute("""CREATE TABLE IF NOT EXISTS sources (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-        endpoint TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'none',
-        api_key TEXT NOT NULL DEFAULT '', auth_header TEXT NOT NULL DEFAULT 'Authorization',
-        items_path TEXT NOT NULL DEFAULT 'items', title_field TEXT NOT NULL DEFAULT 'title',
-        thumbnail_field TEXT NOT NULL DEFAULT 'thumbnail', url_field TEXT NOT NULL DEFAULT 'url',
-        category_field TEXT NOT NULL DEFAULT 'category', enabled INTEGER NOT NULL DEFAULT 1
-    )""")
-    # Backward-compatible schema upgrade; existing rows and settings remain intact.
-    cols = {row[1] for row in c.execute("PRAGMA table_info(sources)").fetchall()}
-    if "provider" not in cols:
-        c.execute("ALTER TABLE sources ADD COLUMN provider TEXT NOT NULL DEFAULT 'generic'")
 
 def admin_required(fn):
     @wraps(fn)
@@ -76,7 +70,7 @@ def get_path(obj, path):
 def as_text(v, limit):
     return "" if v is None or isinstance(v, (dict, list)) else str(v)[:limit]
 
-def all_sources():
+# Tables are created in Supabase SQL Editor; this app now uses PostgreSQL.\ndef all_sources():
     with db() as c:
         return c.execute("SELECT * FROM sources ORDER BY id DESC").fetchall()
 
@@ -179,7 +173,7 @@ def add_source():
         c.execute("""INSERT INTO sources
             (name,endpoint,auth_type,api_key,auth_header,items_path,title_field,
              thumbnail_field,url_field,category_field,provider)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (name, endpoint, auth, "" if provider == "adultembed" else f.get("api_key", ""),
              f.get("auth_header", "Authorization"),
              "results" if provider == "adultembed" else f.get("items_path", "items"),
@@ -193,14 +187,14 @@ def add_source():
 @admin_required
 def toggle_source(sid):
     with db() as c:
-        c.execute("UPDATE sources SET enabled=1-enabled WHERE id=?", (sid,))
+        c.execute("UPDATE sources SET enabled = NOT enabled WHERE id=%s", (sid,))
     return redirect(url_for("dashboard", message="Source status আপডেট হয়েছে।"))
 
 @app.post("/sources/<int:sid>/delete")
 @admin_required
 def delete_source(sid):
     with db() as c:
-        c.execute("DELETE FROM sources WHERE id=?", (sid,))
+        c.execute("DELETE FROM sources WHERE id=%s", (sid,))
     return redirect(url_for("dashboard", message="Source মুছে ফেলা হয়েছে।"))
 
 @app.get("/api/public/all")
@@ -217,7 +211,7 @@ def public_all():
 @app.get("/api/public/<int:sid>")
 def public_one(sid):
     with db() as c:
-        s = c.execute("SELECT * FROM sources WHERE id=? AND enabled=1", (sid,)).fetchone()
+        s = c.execute("SELECT * FROM sources WHERE id=%s AND enabled=TRUE", (sid,)).fetchone()
     if not s:
         return jsonify({"items": []}), 404
     try:
