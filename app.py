@@ -11,6 +11,12 @@ if not APP_SECRET or not ADMIN_PASSWORD:
     raise RuntimeError("Set APP_SECRET and ADMIN_PASSWORD environment variables first.")
 
 app = Flask(__name__)
+@app.after_request
+def add_cors_headers(response):
+    if request.path.startswith("/api/public/"):
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    return response
 app.secret_key = APP_SECRET
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
