@@ -27,10 +27,11 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
 
 @contextmanager
 def db():
-    conn = psycopg2.connect(DATABASE_URL, sslmode="require", cursor_factory=RealDictCursor)
+    conn = psycopg2.connect(DATABASE_URL, sslmode="require")
     try:
         with conn:
-            yield conn
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                yield cur
     finally:
         conn.close()
 
